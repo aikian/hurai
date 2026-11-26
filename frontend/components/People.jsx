@@ -1,5 +1,7 @@
 "use client";
 import { useState } from "react";
+import StaffRules, { readRules } from "./StaffRules";
+import StaffingPolicy from "./StaffingPolicy";
 import H from "../domain/model";
 import { Button, Field, Panel, Dialog, Badge, won } from "./ui";
 export function Availability({ days, hours = false }) {
@@ -42,6 +44,7 @@ export function People({ state, update }) {
     const f = new FormData(ev.currentTarget);
     const employee = {
       ...edit,
+      ...readRules(f, state.store.roles),
       id: edit.id || H.id(),
       name: f.get("name").trim(),
       employment: f.get("employment"),
@@ -60,6 +63,18 @@ export function People({ state, update }) {
       update((s) => {
         if (!employee.name || !employee.skills.length)
           throw Error("이름과 담당 가능한 업무를 입력하세요.");
+        if (
+          employee.minWeekly > employee.maxWeekly ||
+          employee.daysOff.some((d) => !/^\d{4}-\d{2}-\d{2}$/.test(d)) ||
+          new Set(employee.exceptions.map((x) => x.date)).size !==
+            employee.exceptions.length ||
+          employee.fixed.some((x) => !employee.skills.includes(x.roleId))
+        )
+          throw Error("주간 상한, 날짜 및 고정 업무 조건을 확인하세요.");
+        for (const sc of Object.values(s.schedules))
+          for (const x of sc.shifts)
+            if (x.employeeId === employee.id && x.rate == null)
+              x.rate = edit.wage;
         const index = s.employees.findIndex((x) => x.id === employee.id);
         if (index < 0) s.employees.push(employee);
         else s.employees[index] = employee;
@@ -112,7 +127,11 @@ export function People({ state, update }) {
               {state.employees
                 .filter((x) => x.name.includes(search))
                 .map((x) => (
-                  <tr key={x.id}>
+                  <tr
+                    key={x.id}
+                    className="employee-row"
+                    onClick={() => setEdit(x)}
+                  >
                     <td>
                       <button className="person" onClick={() => setEdit(x)}>
                         {x.name}
@@ -205,11 +224,22 @@ export function People({ state, update }) {
                     defaultChecked={edit.skills.includes(r.id)}
                   />{" "}
                   {r.name}
+                  <select
+                    className="select"
+                    aria-label={r.name + " 숙련도"}
+                    name={"level-" + r.id}
+                    defaultValue={edit.levels?.[r.id] || "일반"}
+                  >
+                    {["교육 중", "일반", "숙련"].map((v) => (
+                      <option key={v}>{v}</option>
+                    ))}
+                  </select>
                 </label>
               ))}
             </div>
             <h3>요일별 근무 가능 시간</h3>
             <Availability days={edit.availability} />
+            <StaffRules employee={edit} state={state} />
             <label>
               <input
                 className="checkbox checkbox-sm"
@@ -231,6 +261,12 @@ export function People({ state, update }) {
   );
 }
 export function StoreForm({ state, update }) {
+  const [roles, setRoles] = useState(() =>
+    state.store.roles.map((r) => ({
+      ...r,
+      levels: r.levels || [r.min, r.min, r.min],
+    })),
+  );
   function save(ev) {
     ev.preventDefault();
     const f = new FormData(ev.currentTarget);
@@ -238,12 +274,24 @@ export function StoreForm({ state, update }) {
       s.store.name = f.get("name").trim();
       if (!s.store.name) throw Error("매장 이름을 입력하세요.");
       s.store.interval = +f.get("interval");
-      s.store.roles.forEach((r) => {
-        r.min = +f.get("min-" + r.id);
-        r.salesPerHour = +f.get("sales-" + r.id);
-        r.name = f.get("role-" + r.id).trim();
-        if (!r.name) throw Error("업무 이름을 입력하세요.");
-      });
+      if (
+        roles.some(
+          (r) =>
+            !r.name.trim() ||
+            r.levels[0] > r.levels[1] ||
+            r.levels[1] > r.levels[2] ||
+            (r.support || []).some((w) => w.start >= w.end),
+        )
+      )
+        throw Error(
+          "업무 이름, 단계별 인원 순서, 준비·마감 시간을 확인하세요.",
+        );
+      s.store.roles = roles.map((r) => ({
+        ...r,
+        name: r.name.trim(),
+        min: r.floor || 0,
+        salesPerHour: 0,
+      }));
       s.store.hours = H.DAY.map((_, i) => ({
         closed: !f.has("on" + i),
         open: f.get("start" + i),
@@ -277,45 +325,7 @@ export function StoreForm({ state, update }) {
         </Field>
         <h3>영업일과 운영 시간</h3>
         <Availability days={state.store.hours} hours />
-        <h3>업무별 배치 기준</h3>
-        <p>
-          직원 1명이 한 시간에 담당할 수 있는 매장 매출액을 입력하세요. 비워
-          두면 최소 인원을 적용합니다.
-        </p>
-        {state.store.roles.map((r) => (
-          <div className="field-grid" key={r.id}>
-            <Field label="업무">
-              <input
-                className="input"
-                required
-                name={"role-" + r.id}
-                defaultValue={r.name}
-              />
-            </Field>
-            <Field label="최소 인원">
-              <input
-                className="input"
-                type="number"
-                required
-                name={"min-" + r.id}
-                min="0"
-                max="20"
-                defaultValue={r.min}
-              />
-            </Field>
-            <Field label={r.name + " 1명당 시간 매출 기준 (원)"}>
-              <input
-                className="input"
-                name={"sales-" + r.id}
-                type="number"
-                min="1"
-                max="100000000"
-                placeholder="선택 입력"
-                defaultValue={r.salesPerHour || ""}
-              />
-            </Field>
-          </div>
-        ))}
+        <StaffingPolicy {...{ state, roles, setRoles }} />
         <footer>
           <Button type="submit" variant="primary">
             운영 조건 저장

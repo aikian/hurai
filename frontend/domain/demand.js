@@ -1,3 +1,5 @@
+import { salesPattern } from "./pattern.js";
+import { ranges } from "./work.js";
 import H from "./model.js";
 
 export const clock = (minute) =>
@@ -31,14 +33,7 @@ export function windowsForDay(date, rows, times, enabled) {
 }
 export function monthlyDemand(state, month) {
   const reference = previousMonth(month),
-    hours = new Map();
-  for (const row of H.salesStats(state, reference).records) {
-    if (!row.time) continue;
-    const key = H.weekday(row.date) + "-" + Number(row.time.slice(0, 2));
-    if (!hours.has(key)) hours.set(key, new Map());
-    const byDate = hours.get(key);
-    byDate.set(row.date, (byDate.get(row.date) || 0) + row.amount);
-  }
+    pattern = salesPattern(H.salesStats(state, reference).records);
   const intervals = [],
     today = H.today();
   for (let i = 1; i <= H.monthDays(month); i++) {
@@ -53,18 +48,22 @@ export function monthlyDemand(state, month) {
     for (const [open, close] of opens) {
       for (let start = open; start < close;) {
         const end = Math.min(close, (Math.floor(start / 60) + 1) * 60);
-        const samples = hours.get(
+        const sample = pattern.hours.get(
           H.weekday(date) + "-" + Math.floor(start / 60),
         );
         for (const r of state.store.roles) {
-          const estimated = Number(r.salesPerHour) > 0 && samples?.size >= 2;
-          const revenue = estimated
-            ? Array.from(samples.values()).reduce((a, b) => a + b, 0) /
-              samples.size
-            : 0;
+          const estimated =
+            sample?.band != null && (!!r.levels || r.salesPerHour > 0);
           const need = Math.max(
+            r.floor || 0,
             r.min,
-            estimated ? Math.ceil(revenue / r.salesPerHour) : 0,
+            estimated
+              ? r.levels
+                ? r.levels[sample.band]
+                : Math.ceil(sample.amount / r.salesPerHour)
+              : r.levels
+                ? r.levels[1]
+                : 0,
           );
           if (need)
             intervals.push({
@@ -72,6 +71,8 @@ export function monthlyDemand(state, month) {
               start,
               end,
               roleId: r.id,
+              floor: r.floor ?? 0,
+              band: sample?.band,
               need,
               estimated: !!estimated,
             });
@@ -80,13 +81,32 @@ export function monthlyDemand(state, month) {
       }
     }
   }
+  for (let i = 1; i <= H.monthDays(month); i++) {
+    const date = month + "-" + String(i).padStart(2, "0");
+    if (date < today || state.store.hours[H.weekday(date)].closed) continue;
+    for (const r of state.store.roles)
+      for (const w of r.support || []) {
+        const a = H.mins(w.start),
+          b = H.mins(w.end);
+        if (b > a && w.need > 0)
+          intervals.push({
+            date,
+            start: a,
+            end: b,
+            roleId: r.id,
+            need: w.need,
+            floor: w.need,
+            estimated: false,
+          });
+      }
+  }
   return { reference, intervals };
 }
 
 export function shortageIntervals(state, intervals) {
   const spans = Object.values(state.schedules)
     .flatMap((s) => s.shifts)
-    .map((s) => ({ role: s.roleId, span: shiftSpan(s) }));
+    .flatMap((s) => ranges(s).map((span) => ({ role: s.roleId, span })));
   const gaps = [],
     lastByRole = new Map();
   for (const slot of intervals) {
@@ -118,6 +138,8 @@ export function shortageIntervals(state, intervals) {
         previous &&
         previous.end === start &&
         previous.missing === missing &&
+        previous.hardMissing ===
+          Math.max(0, (slot.floor || 0) - (slot.need - missing)) &&
         previous.estimated === slot.estimated
       ) {
         previous.end = end;
@@ -130,6 +152,7 @@ export function shortageIntervals(state, intervals) {
         roleId: slot.roleId,
         missing,
         estimated: slot.estimated,
+        hardMissing: Math.max(0, (slot.floor || 0) - (slot.need - missing)),
       };
       gaps.push(gap);
       lastByRole.set(key, gap);

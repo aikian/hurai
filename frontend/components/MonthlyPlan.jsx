@@ -4,7 +4,14 @@ import H from "../domain/model";
 import { previousMonth } from "../domain/demand";
 import { Dialog, Button, won } from "./ui";
 
-export default function MonthlyPlan({ month, state, update, close, applied }) {
+export default function MonthlyPlan({
+  month,
+  state,
+  update,
+  close,
+  applied,
+  configure,
+}) {
   const worker = useRef(null),
     snapshot = useRef(null);
   const [preview, setPreview] = useState(null),
@@ -56,10 +63,15 @@ export default function MonthlyPlan({ month, state, update, close, applied }) {
     }
     if (
       update((s) => {
-        if (s.schedules[month])
+        if (s.schedules[month]?.status === "final")
           throw Error("기존 근무표가 있습니다. 월을 다시 선택하세요.");
         s.schedules[month] = preview.roster;
         for (const shift of preview.roster.shifts) {
+          if (
+            shift.date < H.today() ||
+            state.schedules[month]?.shifts.some((old) => old.id === shift.id)
+          )
+            continue;
           const errors = H.validation(s, shift, shift.id);
           if (errors.length)
             throw Error(shift.date + " · " + errors.join(" · "));
@@ -70,6 +82,9 @@ export default function MonthlyPlan({ month, state, update, close, applied }) {
   }
   const reference = previousMonth(month),
     stats = H.salesStats(state, reference);
+  const ready = state.employees.some(
+    (e) => e.active && e.availabilityConfirmed !== false,
+  );
   return (
     <Dialog title="월간 근무표 초안 생성" close={close}>
       <p>
@@ -83,8 +98,20 @@ export default function MonthlyPlan({ month, state, update, close, applied }) {
         전월의 같은 요일·시간에 매출을 기록한 날이 2일 이상이고 업무별 매출
         기준이 있으면 해당 시간의 필요 인원을 조정합니다.
       </p>
+      <div className="readiness">
+        <span>직원 {state.employees.filter((e) => e.active).length}명</span>
+        <span>업무 {state.store.roles.length}종</span>
+        <span>
+          {stats.count ? "전월 매출 등록" : "매출 미등록 · 운영 기준 사용"}
+        </span>
+      </div>
+      <div className="actions">
+        <Button onClick={() => configure("employees")}>직원 조건 확인</Button>
+        <Button onClick={() => configure("settings")}>배치 기준 확인</Button>
+      </div>
       {progress && (
-        <div role="status" className="alert">
+        <div role="status" className="solver-progress">
+          <span className="sparkle">✦</span>
           {progress}
         </div>
       )}
@@ -94,7 +121,7 @@ export default function MonthlyPlan({ month, state, update, close, applied }) {
         </div>
       )}
       {preview && (
-        <section className="empty" aria-label="편성 결과">
+        <section className="empty generated-result" aria-label="편성 결과">
           <h3>
             {preview.roster.optimal
               ? "최적 편성안"
@@ -108,6 +135,13 @@ export default function MonthlyPlan({ month, state, update, close, applied }) {
             필요 인원 미달 {preview.gapCount}구간 · 매출 기준 적용{" "}
             {preview.estimated}/{preview.intervalCount}개 업무·시간 구간
           </p>
+          {preview.before != null && (
+            <p>
+              기존 초안 대비 예상 비용 변화{" "}
+              {won(H.cost(state, preview.roster.shifts) - preview.before)} ·
+              보존한 근무 {preview.preserved}건
+            </p>
+          )}
           {preview.gapCount > 0 && (
             <p>적용 후 근무표에서 부족한 시간과 업무를 검토하세요.</p>
           )}
@@ -120,7 +154,12 @@ export default function MonthlyPlan({ month, state, update, close, applied }) {
             편성안 적용
           </Button>
         ) : (
-          <Button variant="primary" disabled={!!progress} onClick={run}>
+          <Button
+            variant="primary"
+            className="generate-button"
+            disabled={!!progress || !ready}
+            onClick={run}
+          >
             초안 계산
           </Button>
         )}

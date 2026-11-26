@@ -101,3 +101,40 @@ test("자정 경계의 겹침과 잘못된 매출 날짜를 검출한다", () =>
   assert.equal(sales.records[0].amount, 1200);
   assert.deepEqual(sales.errors, [3, 4]);
 });
+
+import { onDuty, paidMinutes, midnight } from "../domain/work.js";
+import { salesPattern } from "../domain/pattern.js";
+test("유급 휴게와 무급 휴게 모두 배치 인원에서 빠지고 지급액만 달라진다", () => {
+  const s = H.base(),
+    x = {
+      employeeId: "x",
+      date: "2099-06-01",
+      start: "22:00",
+      end: "02:00",
+      breakStart: "00:00",
+      breakMinutes: 30,
+      rate: 10000,
+    };
+  assert.equal(paidMinutes(x), 210);
+  assert.equal(H.cost(s, [x]), 35000);
+  assert(!onDuty(x, midnight("2099-06-02") + 5));
+  x.breakPaid = true;
+  assert.equal(paidMinutes(x), 240);
+  assert.equal(H.cost(s, [x]), 40000);
+  assert(!onDuty(x, midnight("2099-06-02") + 5));
+});
+test("예시 매장 기록에서 전월 비용을 계산하고 일별 매출에 시간 패턴을 생성하지 않는다", () => {
+  const s = H.demo(),
+    m = H.add(H.today().slice(0, 7) + "-01", -1).slice(0, 7);
+  assert.equal(s.employees.length, 13);
+  assert.equal(
+    s.schedules[m].recordedBasicCost,
+    H.cost(s, s.schedules[m].shifts),
+  );
+  assert(validMonthly(s));
+  assert.equal(
+    salesPattern([{ date: "2026-11-01", amount: 333333, time: null }]).hours
+      .size,
+    0,
+  );
+});

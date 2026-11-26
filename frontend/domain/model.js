@@ -1,3 +1,12 @@
+import {
+  span as absoluteSpan,
+  breakSpan,
+  paidMinutes,
+  availableWindows,
+  midnight,
+  dayAt,
+  intersect,
+} from "./work.js";
 /* HURAI v2: dates and clock times are retained at their source precision. */
 const H = (() => {
   const KEY = "hurai-workspace-v2";
@@ -65,6 +74,7 @@ const H = (() => {
   });
   const demo = () => {
     const s = base(true);
+    s.demoEdition = 3;
     "김지훈 박서연 이민수 최예린 정현우 윤하진 강도윤 한소희 오지수 서준호 임유진 신태민 장하늘"
       .split(" ")
       .forEach((name, i) => {
@@ -85,32 +95,98 @@ const H = (() => {
         });
       });
     const m = today().slice(0, 7),
-      n = monthDays(m),
-      shifts = [];
-    for (let d = 1; d <= n; d++) {
-      const day = m + "-" + String(d).padStart(2, "0"),
-        w = weekday(day);
-      if (d < +today().slice(8)) continue;
-      s.store.roles.forEach((r, j) => {
-        for (let k = 0; k < r.min; k++) {
-          const options = s.employees.filter(
-            (e) => e.skills.includes(r.id) && e.availability[w].enabled,
-          );
-          const e = options[(d + j + k) % options.length];
-          if (e)
-            shifts.push({
-              id: id(),
-              employeeId: e.id,
-              date: day,
-              start: j === 1 ? "12:00" : "17:00",
-              end: j === 1 ? "20:00" : "22:00",
-              roleId: r.id,
-              status: "planned",
+      prev = add(m + "-01", -1).slice(0, 7);
+    s.store.roles.forEach((r, i) => {
+      r.levels = i === 2 ? [0, 1, 2] : [1, 2, 3];
+    });
+    s.employees.forEach((e, i) => {
+      e.skills =
+        i % 4 === 0
+          ? ["hall", "grill"]
+          : i % 3 === 1
+            ? ["kitchen"]
+            : i % 3 === 2
+              ? ["grill"]
+              : ["hall"];
+      e.levels = Object.fromEntries(
+        e.skills.map((k) => [k, i % 3 === 0 ? "숙련" : "일반"]),
+      );
+      e.maxWeekly = 40;
+      e.maxDaily = 9;
+      e.minRest = 8;
+    });
+    for (const mo of [prev, m]) {
+      const shifts = [],
+        records = [];
+      for (let i = 1; i <= monthDays(mo); i++) {
+        const date = mo + "-" + String(i).padStart(2, "0"),
+          w = weekday(date);
+        for (let h = 11; h < 22; h++)
+          if (mo === prev || date <= today())
+            records.push({
+              date,
+              time: String(h) + ":00",
+              amount:
+                Math.round(
+                  ((35000 +
+                    (h >= 18 && h <= 20
+                      ? 175000
+                      : h >= 12 && h <= 14
+                        ? 86000
+                        : 12000)) *
+                    (w === 5 || w === 6 ? 1.38 : 1) *
+                    (0.92 + ((i * 7 + h) % 13) / 75)) /
+                    100,
+                ) * 100,
             });
+        for (const [j, e] of s.employees.entries()) {
+          if (!e.availability[w].enabled || (i + j * 3) % 7 > 3) continue;
+          const roleId = e.skills[(i + j) % e.skills.length],
+            start = j % 3 === 0 ? 11 : j % 3 === 1 ? 14 : 16,
+            end = Math.min(start + (mo === prev ? 7 : 6), w === 0 ? 21 : 22);
+          shifts.push({
+            id: id(),
+            date,
+            employeeId: e.id,
+            roleId,
+            start: start + ":00",
+            end: end + ":00",
+            rate: e.wage,
+            status: mo === prev ? "recorded" : "planned",
+          });
         }
+      }
+      s.schedules[mo] = {
+        status: mo === prev ? "final" : "draft",
+        shifts,
+        notes: {},
+        history: [],
+      };
+      s.salesImports.push({
+        id: id(),
+        name: mo + " 예시 시간별 매출",
+        records,
+        resolution: "hourly",
+        uploadedAt: new Date().toISOString(),
       });
+      if (mo === prev) s.schedules[mo].recordedBasicCost = cost(s, shifts);
     }
-    s.schedules[m] = { status: "draft", shifts, notes: {}, history: [] };
+    const sample = s.schedules[m].shifts.find(
+      (x) => x.date >= today() && x.roleId === "hall",
+    );
+    if (sample)
+      s.absences.push({
+        id: id(),
+        shiftId: sample.id,
+        sourceMonth: m,
+        date: sample.date,
+        employeeId: sample.employeeId,
+        roleId: sample.roleId,
+        start: sample.start,
+        end: sample.end,
+        status: "open",
+        responses: {},
+      });
     return s;
   };
   function migrate(old) {
@@ -222,38 +298,95 @@ const H = (() => {
       errors.push("근무시간은 30분 이상 16시간 이하로 입력하세요.");
     if (e && role && !e.skills.includes(role.id))
       errors.push("수행 가능 업무가 아닙니다.");
-    if (e) {
-      const start = mins(shift.start),
-        end = start + len;
-      let covered = start;
-      for (const offset of [-1, 0, 1]) {
-        const av = e.availability?.[(weekday(shift.date) + offset + 7) % 7];
-        if (!av?.enabled) continue;
-        const from = offset * 1440 + mins(av.start),
-          to = from + duration(av.start, av.end);
-        if (from <= covered && to > covered) covered = to;
-      }
-      if (covered < end) errors.push("확인된 근무 가능 시간을 벗어납니다.");
-    }
+    if (!Number.isFinite(len) || !Number.isFinite(mins(shift.start)))
+      return errors;
+    const [a, b] = absoluteSpan(shift),
+      rest = breakSpan(shift);
+    if (
+      shift.breakMinutes &&
+      (!rest ||
+        !Number.isFinite(rest[0]) ||
+        rest[0] < a ||
+        rest[1] > b ||
+        rest[1] <= rest[0])
+    )
+      errors.push("휴게 시간을 근무 구간 안으로 설정하세요.");
+    if (
+      e?.breakMinutes &&
+      len >= (e.breakAfter || 4) * 60 &&
+      Number(shift.breakMinutes || 0) < e.breakMinutes
+    )
+      errors.push("직원의 최소 휴게시간을 확인하세요.");
     const all = Object.values(s.schedules)
       .flatMap((x) => x.shifts)
       .filter((x) => x.id !== excludeId && x.employeeId === shift.employeeId);
-    if (all.some((x) => overlap(x, shift)))
-      errors.push("기존 근무와 시간이 겹칩니다.");
-    const monday = add(shift.date, -((weekday(shift.date) + 6) % 7)),
-      base = date(monday).getTime() / 60000;
-    const candidate = span(shift),
-      spans = all.map(span);
-    for (const weekStart of [base, base + 10080]) {
-      const minutes = ([a, b]) =>
-        Math.max(0, Math.min(b, weekStart + 10080) - Math.max(a, weekStart));
-      const added = minutes(candidate);
+    if (e) {
+      for (let d = midnight(shift.date); d < b; d += 1440) {
+        const required = intersect([a, b], [d, d + 1440]);
+        if (
+          availableWindows(e, dayAt(d)).reduce(
+            (n, [lo, hi]) => n + intersect([a, b], [d + lo, d + hi]),
+            0,
+          ) < required
+        )
+          errors.push("확인된 근무 가능 시간을 벗어납니다.");
+        if (
+          e.maxDaily &&
+          [shift, ...all].reduce(
+            (n, x) => n + paidMinutes(x, [d, d + 1440]),
+            0,
+          ) >
+            e.maxDaily * 60
+        )
+          errors.push("일일 유급 근무시간 상한을 넘습니다.");
+      }
+      for (const offset of [-1, 0, 1]) {
+        const d = add(shift.date, offset);
+        for (const f of e.fixed || []) {
+          if (f.weekday !== weekday(d)) continue;
+          const slot = { ...f, date: d };
+          if (
+            intersect([a, b], absoluteSpan(slot)) &&
+            !(
+              f.roleId === shift.roleId &&
+              d === shift.date &&
+              f.start === shift.start &&
+              f.end === shift.end
+            )
+          )
+            errors.push("고정 근무 일정과 겹칩니다.");
+        }
+      }
       if (
-        added &&
-        e &&
-        added + spans.reduce((n, x) => n + minutes(x), 0) > e.maxWeekly * 60
+        all.some((x) => {
+          const [c, d] = absoluteSpan(x);
+          return a < d && c < b;
+        })
       )
-        errors.push("주간 근무시간 상한을 넘습니다.");
+        errors.push("기존 근무와 시간이 겹칩니다.");
+      if (
+        e.minRest &&
+        all.some((x) => {
+          const [c, d] = absoluteSpan(x);
+          return (
+            x.date !== shift.date &&
+            Math.max(a - d, c - b) >= 0 &&
+            Math.max(a - d, c - b) < e.minRest * 60
+          );
+        })
+      )
+        errors.push("근무 사이 최소 휴식시간이 부족합니다.");
+      const base = midnight(add(shift.date, -((weekday(shift.date) + 6) % 7)));
+      for (const w of [base, base + 10080])
+        if (
+          paidMinutes(shift, [w, w + 10080]) &&
+          [shift, ...all].reduce(
+            (n, x) => n + paidMinutes(x, [w, w + 10080]),
+            0,
+          ) >
+            e.maxWeekly * 60
+        )
+          errors.push("주간 근무시간 상한을 넘습니다.");
     }
     return [...new Set(errors)];
   }
@@ -261,8 +394,8 @@ const H = (() => {
     return shifts.reduce(
       (n, x) =>
         n +
-        (duration(x.start, x.end) / 60) *
-          (s.employees.find((e) => e.id === x.employeeId)?.wage || 0),
+        (paidMinutes(x) / 60) *
+          (x.rate ?? s.employees.find((e) => e.id === x.employeeId)?.wage ?? 0),
       0,
     );
   }

@@ -24,6 +24,20 @@ export function validMonthly(s) {
     ![15, 30, 60].includes(s.store.interval)
   )
     return false;
+  const optional = (v, test) => v == null || test(v);
+  const optionalInt = (v, max) => optional(v, (n) => integer(n, 0, max));
+  if (
+    !optional(
+      s.actualCosts,
+      (o) =>
+        obj(o) &&
+        Object.entries(o).every(
+          ([m, n]) =>
+            /^\d{4}-(0[1-9]|1[012])$/.test(m) && Number.isFinite(n) && n >= 0,
+        ),
+    )
+  )
+    return false;
   if (
     !list(
       s.store.roles,
@@ -33,6 +47,27 @@ export function validMonthly(s) {
         text(r.id) &&
         text(r.name) &&
         integer(r.min, 0, 20) &&
+        optionalInt(r.floor, 20) &&
+        optional(
+          r.levels,
+          (v) =>
+            list(v, 3, (n) => integer(n, 0, 20)) &&
+            v.length === 3 &&
+            v[0] <= v[1] &&
+            v[1] <= v[2],
+        ) &&
+        optional(r.support, (v) =>
+          list(
+            v,
+            48,
+            (x) =>
+              obj(x) &&
+              clock(x.start) &&
+              clock(x.end) &&
+              x.start < x.end &&
+              integer(x.need, 1, 20),
+          ),
+        ) &&
         (r.salesPerHour == null || integer(r.salesPerHour, 0, 100000000)),
     ) ||
     !unique(s.store.roles) ||
@@ -58,6 +93,36 @@ export function validMonthly(s) {
         typeof e.active === "boolean" &&
         list(e.skills, 100, (id) => roles.has(id)) &&
         integer(e.maxWeekly, 0, 168) &&
+        optionalInt(e.minWeekly, e.maxWeekly) &&
+        optionalInt(e.maxDaily, 24) &&
+        optionalInt(e.minRest, 48) &&
+        optionalInt(e.breakMinutes, 240) &&
+        optionalInt(e.breakAfter, 16) &&
+        optional(e.daysOff, (v) => list(v, 2000, date)) &&
+        optional(e.exceptions, (v) =>
+          list(
+            v,
+            2000,
+            (x) =>
+              obj(x) &&
+              date(x.date) &&
+              clock(x.start) &&
+              clock(x.end) &&
+              typeof x.enabled === "boolean",
+          ),
+        ) &&
+        optional(e.fixed, (v) =>
+          list(
+            v,
+            100,
+            (x) =>
+              obj(x) &&
+              integer(x.weekday, 0, 6) &&
+              roles.has(x.roleId) &&
+              clock(x.start) &&
+              clock(x.end),
+          ),
+        ) &&
         integer(e.wage, 0, 10000000) &&
         days(
           e.availability,
@@ -79,7 +144,10 @@ export function validMonthly(s) {
     clock(v.start) &&
     clock(v.end) &&
     roles.has(v.roleId) &&
-    people.has(v.employeeId);
+    people.has(v.employeeId) &&
+    optionalInt(v.breakMinutes, 960) &&
+    (!v.breakMinutes || clock(v.breakStart)) &&
+    optionalInt(v.rate, 10000000);
   if (
     !obj(s.schedules) ||
     !Object.entries(s.schedules).every(

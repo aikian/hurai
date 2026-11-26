@@ -1,5 +1,16 @@
 "use client";
 import { useState } from "react";
+import {
+  revise,
+  midnight,
+  paidMinutes,
+  span,
+  breakSpan,
+  clock,
+  intersect,
+  plannedBreak,
+} from "../domain/work";
+import { monday } from "../domain/demand";
 import H from "../domain/model";
 import { Dialog, Field, Button, Badge } from "./ui";
 
@@ -66,6 +77,10 @@ export default function Absence({ state, update, initial, close }) {
         roleId: entry.roleId,
         status: "replacement",
       };
+      const employee = s.employees.find((e) => e.id === id);
+      Object.assign(replacement, plannedBreak(employee, replacement), {
+        rate: employee.wage,
+      });
       const errors = H.validation(s, replacement);
       if (errors.length) throw Error(errors.join(" · "));
       const segments = [];
@@ -81,6 +96,14 @@ export default function Absence({ state, update, initial, close }) {
               : entry.date,
           start: entry.end,
         });
+      for (const seg of segments) {
+        const rest = breakSpan(orig),
+          [start, end] = span(seg);
+        seg.breakMinutes = rest ? intersect(rest, [start, end]) : 0;
+        seg.breakStart = seg.breakMinutes
+          ? clock(Math.max(rest[0], start))
+          : "";
+      }
       month.shifts = month.shifts.filter((x) => x.id !== orig.id);
       for (const row of [...segments, replacement]) {
         const roster = (s.schedules[row.date.slice(0, 7)] ??= {
@@ -90,7 +113,7 @@ export default function Absence({ state, update, initial, close }) {
           notes: {},
         });
         roster.shifts.push(row);
-        if (roster.status === "final") roster.status = "revised";
+        revise(roster);
       }
       Object.assign(entry, {
         originalShift: orig,
@@ -98,7 +121,7 @@ export default function Absence({ state, update, initial, close }) {
         status: "filled",
         replacementId: id,
       });
-      if (month.status === "final") month.status = "revised";
+      revise(month);
     }, "대체 배치");
   }
   function cancel() {
@@ -137,14 +160,41 @@ export default function Absence({ state, update, initial, close }) {
     )
       close();
   }
+  const date = a?.date || H.today(),
+    week = midnight(monday(date));
+  const burden = (e) => ({
+    recent: state.absences.filter(
+      (x) =>
+        x.replacementId === e.id &&
+        x.status === "filled" &&
+        x.date >= H.add(date, -28) &&
+        x.date <= date,
+    ).length,
+    hours:
+      all
+        .filter((x) => x.employeeId === e.id)
+        .reduce((n, x) => n + paidMinutes(x, [week, week + 10080]), 0) / 60,
+  });
   const candidates =
     a?.status === "open"
-      ? state.employees.filter(
-          (e) =>
-            e.id !== a.employeeId &&
-            e.availabilityConfirmed !== false &&
-            !H.validation(state, { ...a, employeeId: e.id }).length,
-        )
+      ? state.employees
+          .filter(
+            (e) =>
+              e.id !== a.employeeId &&
+              e.availabilityConfirmed !== false &&
+              !H.validation(state, {
+                ...a,
+                employeeId: e.id,
+                ...plannedBreak(e, a),
+              }).length,
+          )
+          .sort(
+            (l, r) =>
+              burden(l).recent - burden(r).recent ||
+              burden(l).hours - burden(r).hours ||
+              Number(r.levels?.[a.roleId] === "숙련") -
+                Number(l.levels?.[a.roleId] === "숙련"),
+          )
       : [];
   return (
     <Dialog title={a ? "결원 대응" : "결원 등록"} close={close}>
@@ -202,7 +252,13 @@ export default function Absence({ state, update, initial, close }) {
               )}
               {candidates.map((e) => (
                 <div className="candidate" key={e.id}>
-                  <strong>{e.name}</strong>
+                  <strong>
+                    {e.name}
+                    <small style={{ display: "block" }}>
+                      최근 대체 {burden(e).recent}회 · 주{" "}
+                      {Number(burden(e).hours.toFixed(1))}h
+                    </small>
+                  </strong>
                   <select
                     className="select"
                     aria-label={e.name + " 응답"}

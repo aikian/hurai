@@ -33,9 +33,10 @@ export default function Workspace() {
     [page, setPage] = useState("home"),
     [notice, setNotice] = useState(null),
     [day, setDay] = useState(""),
-    [view, setView] = useState("month"),
+    [view, setView] = useState("week"),
     [absence, setAbsence] = useState(null),
     [target, setTarget] = useState(null),
+    [reveal, setReveal] = useState(0),
     [reset, setReset] = useState(false);
   const month = day.slice(0, 7);
   useEffect(() => {
@@ -110,7 +111,11 @@ export default function Workspace() {
     [state, month],
   );
   const selectMonth = (m) => setDay(m + "-01");
-  function generate() {
+  function generate(requested) {
+    if (typeof requested === "string") {
+      setTarget(requested);
+      return;
+    }
     setTarget(
       H.schedule(state, month).status === "none"
         ? month
@@ -226,10 +231,33 @@ export default function Workspace() {
           </div>
           {state && day ? (
             <>
+              {page === "home" && state.demo && !state.demoEdition && (
+                <div className="dashboard-command">
+                  <span>
+                    시간별 매출과 직원 13명이 담긴 새 예시 매장을 체험할 수
+                    있습니다.
+                  </span>
+                  <Button
+                    onClick={() =>
+                      update((s) => {
+                        localStorage.setItem(
+                          H.KEY + "-before-demo",
+                          JSON.stringify(s),
+                        );
+                        for (const k of Object.keys(s)) delete s[k];
+                        Object.assign(s, H.demo(), { demoRestore: true });
+                      }, "새 예시 열기")
+                    }
+                  >
+                    새 예시 체험
+                  </Button>
+                </div>
+              )}
               {page === "home" && (
                 <Dashboard
                   {...{
                     state,
+                    update,
                     month,
                     gaps,
                     navigate,
@@ -248,6 +276,7 @@ export default function Workspace() {
                     view,
                     setView,
                     selectDay: setDay,
+                    reveal,
                     openAbsence: setAbsence,
                     generate,
                     gaps,
@@ -288,6 +317,23 @@ export default function Workspace() {
                           빈 매장으로 시작
                         </Button>
                       )}
+                      {state.demoRestore && (
+                        <Button
+                          onClick={() =>
+                            update((s) => {
+                              const saved = localStorage.getItem(
+                                H.KEY + "-before-demo",
+                              );
+                              if (!saved)
+                                throw Error("보관된 예시를 찾지 못했습니다.");
+                              for (const k of Object.keys(s)) delete s[k];
+                              Object.assign(s, JSON.parse(saved));
+                            }, "이전 예시 복원")
+                          }
+                        >
+                          이전 예시 복원
+                        </Button>
+                      )}
                       <Backup {...{ state, update }} />
                     </Panel>
                   </div>
@@ -309,11 +355,18 @@ export default function Workspace() {
       {target && (
         <MonthlyPlan
           month={target}
+          configure={(page) => {
+            setTarget(null);
+            navigate(page);
+          }}
           {...{ state, update }}
           close={() => setTarget(null)}
           applied={() => {
-            selectMonth(target);
-            setView("month");
+            setDay(
+              target === H.today().slice(0, 7) ? H.today() : target + "-01",
+            );
+            setView("week");
+            setReveal((n) => n + 1);
             setTarget(null);
             navigate("schedule");
           }}
