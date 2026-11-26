@@ -1,6 +1,6 @@
 import http from "node:http";
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync, statSync } from "node:fs";
 import { workspace } from "./workspace.mjs";
 const db = new DatabaseSync(process.env.HURAI_DB || "hurai.sqlite");
 db.exec("PRAGMA journal_mode=WAL");
@@ -43,7 +43,7 @@ http
         res.writeHead(403).end();
         return;
       }
-      if (url.pathname === "/api/workspace") {
+      if (["/api/workspace", "/api/workspace-v2"].includes(url.pathname)) {
         const request = new Request(url, {
           method: req.method,
           headers: req.headers,
@@ -55,6 +55,37 @@ http
         res.writeHead(response.status, Object.fromEntries(response.headers));
         res.end(Buffer.from(await response.arrayBuffer()));
         return;
+      }
+      const dist = new URL("../frontend/out/", import.meta.url);
+      if (existsSync(dist) && ["HEAD", "GET"].includes(req.method)) {
+        // A Pages build may include the project prefix in asset URLs.
+        let path = url.pathname.replace(/^\/hurai(?:\/|$)/, "/").slice(1);
+        if (!path || path.endsWith("/")) path += "index.html";
+        const asset = new URL("./" + path, dist);
+        if (
+          asset.href.startsWith(dist.href) &&
+          existsSync(asset) &&
+          statSync(asset).isFile()
+        ) {
+          const mime =
+            {
+              html: "text/html; charset=utf-8",
+              js: "text/javascript",
+              mjs: "text/javascript",
+              css: "text/css",
+              wasm: "application/wasm",
+              json: "application/json",
+              txt: "text/plain",
+              svg: "image/svg+xml",
+              woff2: "font/woff2",
+            }[path.split(".").pop()] || "application/octet-stream";
+          res.writeHead(200, {
+            "Content-Type": mime,
+            "X-Content-Type-Options": "nosniff",
+          });
+          res.end(req.method === "HEAD" ? undefined : readFileSync(asset));
+          return;
+        }
       }
       const file = url.pathname.slice(1) || "index.html";
       if (!Object.hasOwn(types, file)) {

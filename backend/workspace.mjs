@@ -1,3 +1,4 @@
+import {validMonthly} from "./monthly.mjs";
 const integer = (n, low, high) => Number.isInteger(n) && n >= low && n <= high;
 const array = (a, n, test) =>
   Array.isArray(a) && a.length === n && a.every(test);
@@ -110,13 +111,15 @@ export async function workspace(req, db) {
     });
   const url = new URL(req.url),
     secure = url.protocol === "https:",
-    cookie = secure ? "__Host-hurai" : "hurai_local";
+    monthly = url.pathname === "/api/workspace-v2",
+    cookie = (secure ? "__Host-hurai" : "hurai_local") + (monthly ? "_v2" : "");
+  const sessionKey = token => digest((monthly ? "v2:" : "") + token);
   const sid = (req.headers.get("Cookie") || "")
     .split(";")
     .map((v) => v.trim())
     .find((v) => v.startsWith(cookie + "="))
     ?.slice(cookie.length + 1);
-  const id = sid && /^[a-f0-9]{64}$/.test(sid) ? await digest(sid) : null;
+  const id = sid && /^[a-f0-9]{64}$/.test(sid) ? await sessionKey(sid) : null;
   const now = Math.floor(Date.now() / 1000);
   if (req.method === "GET") {
     const row =
@@ -147,7 +150,7 @@ export async function workspace(req, db) {
   } catch (e) {
     return respond({ error: "body" }, e instanceof RangeError ? 413 : 400);
   }
-  if (!body || !valid(body.state) || !integer(body.revision, 0, 2147483646))
+  if (!body || !(monthly ? validMonthly(body.state) : valid(body.state)) || !integer(body.revision, 0, 2147483646))
     return respond({ error: "validation" }, 422);
   const payload = JSON.stringify(body.state);
   if (req.method === "POST") {
@@ -171,7 +174,7 @@ export async function workspace(req, db) {
       .prepare(
         "INSERT INTO workspaces SELECT ?,1,?,?,? WHERE (SELECT COUNT(*) FROM workspaces WHERE created>?)<200",
       )
-      .bind(await digest(token), payload, now, now, now - 86400)
+      .bind(await sessionKey(token), payload, now, now, now - 86400)
       .run();
     if (!inserted.meta.changes) return respond({ error: "quota" }, 429);
     return respond({ revision: 1 }, 201, {

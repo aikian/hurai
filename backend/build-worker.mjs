@@ -5,10 +5,10 @@ const root=new URL("../",import.meta.url);
 const read=name=>readFileSync(new URL(name,root));
 const types={"index.html":"text/html; charset=utf-8","style.css":"text/css","app.js":"text/javascript","engine.js":"text/javascript","sync.js":"text/javascript","solver/worker.mjs":"text/javascript","solver/cpsat.wasm":"application/wasm"};
 const assets=Object.fromEntries(Object.entries(types).map(([name,mime])=>[name,[mime,name.endsWith(".wasm")?gzipSync(read(name)).toString("base64"):read(name).toString("utf8")]]));
-const code=read("backend/workspace.mjs").toString()+"\nconst assets="+JSON.stringify(assets)+";\n"+`
+const code=read("backend/monthly.mjs").toString()+"\n"+read("backend/workspace.mjs").toString().replace('import {validMonthly} from "./monthly.mjs";','')+"\nconst assets="+JSON.stringify(assets)+";\n"+`
 export default {async fetch(request,env){
  const url=new URL(request.url);
- if(url.pathname==="/api/workspace"){
+ if(["/api/workspace","/api/workspace-v2"].includes(url.pathname)){
    try{return await workspace(request,env.DB)}catch{return Response.json({error:"storage"},{status:503,headers:{"Cache-Control":"no-store"}})}
  }
  const path=url.pathname.slice(1)||"index.html";
