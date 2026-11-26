@@ -1,3 +1,3 @@
-:HL["/hurai/_next/static/chunks/0mwxs_qtyiczj.css","style"]
+:HL["/hurai/_next/static/chunks/41t4tl-ljkvrt.css","style"]
 1:[["children",{"s":"__PAGE__","h":160}]]
-0:{"b":"2YjBnJOBsYuzhT4oH2CoD","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"h-9unkjtmZlEuAm1PgVLy","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
