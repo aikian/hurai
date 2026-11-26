@@ -74,7 +74,7 @@ const H = (() => {
   });
   const demo = () => {
     const s = base(true);
-    s.demoEdition = 3;
+    s.demoEdition = 4;
     "김지훈 박서연 이민수 최예린 정현우 윤하진 강도윤 한소희 오지수 서준호 임유진 신태민 장하늘"
       .split(" ")
       .forEach((name, i) => {
@@ -187,6 +187,58 @@ const H = (() => {
         status: "open",
         responses: {},
       });
+    // A completed replacement lets a presenter show both the pending and
+    // resolved states without changing the open absence used in the demo.
+    const resolved = s.schedules[m].shifts
+      .filter(
+        (x) =>
+          x.date > today() &&
+          x.id !== sample?.id &&
+          x.roleId === "kitchen",
+      )
+      .map((shift) => ({
+        shift,
+        candidate: s.employees.find(
+          (e) =>
+            e.id !== shift.employeeId &&
+            !validation(s, {
+              ...shift,
+              id: id(),
+              employeeId: e.id,
+              rate: e.wage,
+            }).length,
+        ),
+      }))
+      .find((entry) => entry.candidate);
+    if (resolved) {
+      const { shift: resolvedShift, candidate } = resolved;
+      const replacement = {
+        ...resolvedShift,
+        id: id(),
+        employeeId: candidate.id,
+        rate: candidate.wage,
+        status: "replacement",
+      };
+      s.schedules[m].shifts = s.schedules[m].shifts.filter(
+        (x) => x.id !== resolvedShift.id,
+      );
+      s.schedules[m].shifts.push(replacement);
+      s.absences.push({
+        id: id(),
+        shiftId: resolvedShift.id,
+        sourceMonth: m,
+        date: resolvedShift.date,
+        employeeId: resolvedShift.employeeId,
+        roleId: resolvedShift.roleId,
+        start: resolvedShift.start,
+        end: resolvedShift.end,
+        status: "filled",
+        responses: { [candidate.id]: "수락" },
+        replacementId: candidate.id,
+        originalShift: resolvedShift,
+        segments: [replacement],
+      });
+    }
     return s;
   };
   function migrate(old) {

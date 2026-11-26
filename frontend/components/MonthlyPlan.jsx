@@ -13,14 +13,19 @@ export default function MonthlyPlan({
   configure,
 }) {
   const worker = useRef(null),
-    snapshot = useRef(null);
+    snapshot = useRef(null),
+    revealTimer = useRef(null);
   const [preview, setPreview] = useState(null),
     [progress, setProgress] = useState(""),
     [error, setError] = useState("");
-  useEffect(() => () => worker.current?.terminate(), []);
+  useEffect(() => () => {
+    worker.current?.terminate();
+    clearTimeout(revealTimer.current);
+  }, []);
   function stop() {
     worker.current?.terminate();
     worker.current = null;
+    clearTimeout(revealTimer.current);
     setProgress("");
   }
   function run() {
@@ -28,6 +33,7 @@ export default function MonthlyPlan({
     setError("");
     setPreview(null);
     snapshot.current = state;
+    const startedAt = performance.now();
     try {
       const url =
         (process.env.NEXT_PUBLIC_BASE_PATH || "") + "/weekly/solver/worker.mjs";
@@ -45,9 +51,17 @@ export default function MonthlyPlan({
           setProgress(data.total + "주 중 " + data.week + "주 계산 중…");
           return;
         }
-        stop();
-        if (data.preview) setPreview(data.preview);
-        else setError(data.message || "편성 결과를 확인할 수 없습니다.");
+        if (data.preview) {
+          // Give the result reveal enough time to be visible in a live demo.
+          setProgress("편성 결과를 화면에 펼치고 있습니다…");
+          revealTimer.current = setTimeout(() => {
+            stop();
+            setPreview(data.preview);
+          }, Math.max(0, 1400 - (performance.now() - startedAt)));
+        } else {
+          stop();
+          setError(data.message || "편성 결과를 확인할 수 없습니다.");
+        }
       };
       solver.postMessage({ kind: "month", month, state });
     } catch {

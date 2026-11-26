@@ -231,10 +231,10 @@ export default function Workspace() {
           </div>
           {state && day ? (
             <>
-              {page === "home" && state.demo && !state.demoEdition && (
+              {page === "home" && state.demo && (state.demoEdition || 0) < 4 && (
                 <div className="dashboard-command">
                   <span>
-                    시간별 매출과 직원 13명이 담긴 새 예시 매장을 체험할 수
+                    시간별 매출, 직원 13명, 결원 대응 사례가 담긴 새 예시 매장을 체험할 수
                     있습니다.
                   </span>
                   <Button
@@ -313,9 +313,27 @@ export default function Workspace() {
                         매장으로 전환할 때 별도로 백업합니다.
                       </p>
                       {state.demo && (
-                        <Button onClick={() => setReset(true)}>
-                          빈 매장으로 시작
-                        </Button>
+                        <div className="actions">
+                          <Button
+                            onClick={() =>
+                              update((s) => {
+                                localStorage.setItem(
+                                  H.KEY + "-before-demo",
+                                  JSON.stringify(s),
+                                );
+                                for (const k of Object.keys(s)) delete s[k];
+                                Object.assign(s, H.demo(), {
+                                  demoRestore: true,
+                                });
+                              }, "예시 데이터 다시 채우기")
+                            }
+                          >
+                            예시 데이터 다시 채우기
+                          </Button>
+                          <Button onClick={() => setReset(true)}>
+                            빈 매장으로 시작
+                          </Button>
+                        </div>
                       )}
                       {state.demoRestore && (
                         <Button
