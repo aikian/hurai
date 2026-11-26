@@ -1,4 +1,4 @@
 :HL["/hurai/_next/static/chunks/0mwxs_qtyiczj.css","style"]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":"design-system","h":96,"c":"$Q2"}]]
-0:{"b":"xzKvmZXo-jXQVam9P-Npv","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"2YjBnJOBsYuzhT4oH2CoD","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
