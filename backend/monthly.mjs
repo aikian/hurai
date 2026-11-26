@@ -28,7 +28,12 @@ export function validMonthly(s) {
     !list(
       s.store.roles,
       100,
-      (r) => obj(r) && text(r.id) && text(r.name) && integer(r.min, 0, 20),
+      (r) =>
+        obj(r) &&
+        text(r.id) &&
+        text(r.name) &&
+        integer(r.min, 0, 20) &&
+        (r.salesPerHour == null || integer(r.salesPerHour, 0, 100000000)),
     ) ||
     !unique(s.store.roles) ||
     !days(

@@ -3,8 +3,9 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import H from "../domain/model";
 import { gapsForMonth } from "../domain/coverage";
-import { Button, Badge, Panel, Dialog, won, offsetMonth } from "./ui";
+import { Button, Badge, Panel, Dialog, offsetMonth } from "./ui";
 import Schedule from "./Schedule";
+import MonthlyPlan from "./MonthlyPlan";
 import Dashboard from "./Dashboard";
 import Absence from "./Absence";
 import { People, StoreForm } from "./People";
@@ -306,44 +307,17 @@ export default function Workspace() {
         />
       )}
       {target && (
-        <Dialog title="월간 근무표 초안 생성" close={() => setTarget(null)}>
-          <p>
-            {target} · 직원의 가능 시간과 담당 업무, 주간 상한, 매장의 최소
-            인원을 적용합니다.
-          </p>
-          <p>
-            전월 매출{" "}
-            {H.salesStats(state, offsetMonth(target, -1)).count
-              ? won(H.salesStats(state, offsetMonth(target, -1)).total)
-              : "미등록"}{" "}
-            · 관리자 참고용
-          </p>
-          <footer>
-            <Button
-              variant="primary"
-              onClick={() => {
-                if (
-                  update((s) => {
-                    if (
-                      !s.employees.some(
-                        (e) => e.active && e.availabilityConfirmed !== false,
-                      )
-                    )
-                      throw Error("근무 조건이 확인된 직원을 먼저 등록하세요.");
-                    H.generate(s, target);
-                  }, "월간 초안 생성")
-                ) {
-                  selectMonth(target);
-                  setView("month");
-                  setTarget(null);
-                  navigate("schedule");
-                }
-              }}
-            >
-              초안 생성
-            </Button>
-          </footer>
-        </Dialog>
+        <MonthlyPlan
+          month={target}
+          {...{ state, update }}
+          close={() => setTarget(null)}
+          applied={() => {
+            selectMonth(target);
+            setView("month");
+            setTarget(null);
+            navigate("schedule");
+          }}
+        />
       )}
       {reset && (
         <Dialog title="빈 매장으로 시작" close={() => setReset(false)}>

@@ -2,35 +2,88 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import H from "../domain/model.js";
 import { validMonthly } from "../../backend/monthly.mjs";
-test("월간 초안은 자격과 주간 상한을 지키며 기존 월을 덮어쓰지 않는다", () => {
-  const s = H.base(),
-    m = "2099-01";
-  s.store.roles = [{ id: "hall", name: "홀", min: 1 }];
+import { monthlyDemand, shortageIntervals } from "../domain/demand.js";
+test("같은 요일·시간의 두 날짜에 실적이 있을 때 업무별 수요를 계산한다", () => {
+  const s = H.base();
+  s.store.roles = [{ id: "hall", name: "홀", min: 1, salesPerHour: 100000 }];
   s.store.hours = H.DAY.map(() => ({
     open: "11:00",
-    close: "16:00",
+    close: "13:00",
     closed: false,
   }));
+  const month = "2099-01",
+    w = H.weekday(month + "-01");
+  const samples = Array.from(
+    { length: 31 },
+    (_, i) => "2098-12-" + String(i + 1).padStart(2, "0"),
+  ).filter((d) => H.weekday(d) === w);
+  const records = [
+    { date: samples[0], time: "11:00", amount: 230000 },
+    { date: samples[0], time: "11:30", amount: 70000 },
+    { date: samples[1], time: "11:00", amount: 300000 },
+    { date: samples[0], time: "12:00", amount: 900000 },
+  ];
+  s.salesImports = [
+    { id: "upload", name: "테스트", resolution: "hourly", records },
+  ];
+  const { intervals } = monthlyDemand(s, month);
+  const slots = intervals.filter((x) => x.date === month + "-01");
+  assert.deepEqual(
+    slots.map((x) => [x.need, x.estimated]),
+    [
+      [3, true],
+      [1, false],
+    ],
+  );
+  assert.deepEqual(
+    shortageIntervals(s, slots).map((x) => x.missing),
+    [3, 1],
+  );
+  assert(validMonthly(s));
+});
+test("일요일 자정 뒤의 근무시간을 다음 주 상한에 포함한다", () => {
+  const s = H.base(),
+    m = "2099-01",
+    sun = Array.from({ length: 7 }, (_, i) => m + "-0" + (i + 1)).find(
+      (d) => H.weekday(d) === 0,
+    );
   s.employees = [
     {
       id: "e",
       name: "직원",
       active: true,
       skills: ["hall"],
-      maxWeekly: 10,
-      wage: 12000,
+      maxWeekly: 3,
+      wage: 1,
       availability: H.DAY.map(() => ({
         enabled: true,
-        start: "10:00",
-        end: "23:00",
+        start: "00:00",
+        end: "00:00",
       })),
     },
   ];
-  const roster = H.generate(s, m);
-  assert(roster.shifts.length && roster.unfilled.length);
-  assert(roster.shifts.every((x) => !H.validation(s, x, x.id).length));
-  assert.throws(() => H.generate(s, m));
-  assert(validMonthly(s));
+  s.schedules[m] = {
+    shifts: [
+      {
+        id: "old",
+        employeeId: "e",
+        roleId: "hall",
+        date: sun,
+        start: "23:00",
+        end: "02:00",
+      },
+    ],
+  };
+  const x = {
+    employeeId: "e",
+    roleId: "hall",
+    date: H.add(sun, 1),
+    start: "03:00",
+    end: "05:00",
+  };
+  assert(H.validation(s, x).some((x) => x.includes("주간")));
+  x.end = "04:00";
+  assert.deepEqual(H.validation(s, x), []);
 });
 test("자정 경계의 겹침과 잘못된 매출 날짜를 검출한다", () => {
   assert(

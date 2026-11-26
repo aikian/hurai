@@ -12,7 +12,7 @@ const H = (() => {
   const monthDays = (m) => new Date(+m.slice(0, 4), +m.slice(5), 0).getDate();
   const mins = (t) => {
     const m = /^(\d\d):(\d\d)$/.exec(t || "");
-    return m ? +m[1] * 60 + +m[2] : NaN;
+    return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : NaN;
   };
   const duration = (start, end) => {
     const a = mins(start),
@@ -222,28 +222,39 @@ const H = (() => {
       errors.push("근무시간은 30분 이상 16시간 이하로 입력하세요.");
     if (e && role && !e.skills.includes(role.id))
       errors.push("수행 가능 업무가 아닙니다.");
-    const av = e?.availability?.[weekday(shift.date)];
-    if (
-      e &&
-      (!av?.enabled ||
-        mins(shift.start) < mins(av.start) ||
-        duration(shift.start, shift.end) > duration(av.start, av.end) ||
-        mins(shift.start) - mins(av.start) + len > duration(av.start, av.end))
-    )
-      errors.push("확인된 근무 가능 시간을 벗어납니다.");
+    if (e) {
+      const start = mins(shift.start),
+        end = start + len;
+      let covered = start;
+      for (const offset of [-1, 0, 1]) {
+        const av = e.availability?.[(weekday(shift.date) + offset + 7) % 7];
+        if (!av?.enabled) continue;
+        const from = offset * 1440 + mins(av.start),
+          to = from + duration(av.start, av.end);
+        if (from <= covered && to > covered) covered = to;
+      }
+      if (covered < end) errors.push("확인된 근무 가능 시간을 벗어납니다.");
+    }
     const all = Object.values(s.schedules)
       .flatMap((x) => x.shifts)
       .filter((x) => x.id !== excludeId && x.employeeId === shift.employeeId);
     if (all.some((x) => overlap(x, shift)))
       errors.push("기존 근무와 시간이 겹칩니다.");
     const monday = add(shift.date, -((weekday(shift.date) + 6) % 7)),
-      end = add(monday, 7);
-    const total =
-      all
-        .filter((x) => x.date >= monday && x.date < end)
-        .reduce((n, x) => n + duration(x.start, x.end), 0) + len;
-    if (e && total > e.maxWeekly * 60)
-      errors.push("주간 근무시간 상한을 넘습니다.");
+      base = date(monday).getTime() / 60000;
+    const candidate = span(shift),
+      spans = all.map(span);
+    for (const weekStart of [base, base + 10080]) {
+      const minutes = ([a, b]) =>
+        Math.max(0, Math.min(b, weekStart + 10080) - Math.max(a, weekStart));
+      const added = minutes(candidate);
+      if (
+        added &&
+        e &&
+        added + spans.reduce((n, x) => n + minutes(x), 0) > e.maxWeekly * 60
+      )
+        errors.push("주간 근무시간 상한을 넘습니다.");
+    }
     return [...new Set(errors)];
   }
   function cost(s, shifts) {
@@ -262,92 +273,6 @@ const H = (() => {
         span(x)[0] <= date(day).getTime() / 60000 + minute &&
         span(x)[1] > date(day).getTime() / 60000 + minute,
     ).length;
-  }
-  function generate(s, m) {
-    const todayDate = today(),
-      shifts = [],
-      unfilled = [];
-    const prev = s.schedules[m];
-    if (prev && prev.status !== "none")
-      throw Error("이미 근무표가 있는 달입니다. 기존 일정을 수정하세요.");
-    for (let d = 1; d <= monthDays(m); d++) {
-      const day = m + "-" + String(d).padStart(2, "0");
-      if (day < todayDate) continue;
-      const w = weekday(day),
-        hours = s.store.hours[w];
-      if (hours.closed) continue;
-      for (const role of s.store.roles) {
-        for (let slot = 0; slot < role.min; slot++) {
-          const startTime = hours.open,
-            endTime = hours.close;
-          const candidates = s.employees
-            .filter(
-              (e) =>
-                e.active &&
-                e.availabilityConfirmed !== false &&
-                e.skills.includes(role.id),
-            )
-            .map((e) => ({
-              e,
-              errors: validation(
-                {
-                  ...s,
-                  schedules: {
-                    ...s.schedules,
-                    [m]: {
-                      status: "draft",
-                      shifts: [...shifts],
-                      notes: {},
-                      history: [],
-                    },
-                  },
-                },
-                {
-                  employeeId: e.id,
-                  date: day,
-                  start: startTime,
-                  end: endTime,
-                  roleId: role.id,
-                },
-              ),
-            }))
-            .filter((x) => !x.errors.length);
-          candidates.sort((a, b) => {
-            const load = (e) =>
-              shifts
-                .filter((x) => x.employeeId === e.id)
-                .reduce((n, x) => n + duration(x.start, x.end), 0);
-            return load(a.e) - load(b.e) || a.e.wage - b.e.wage;
-          });
-          if (candidates[0])
-            shifts.push({
-              id: id(),
-              employeeId: candidates[0].e.id,
-              date: day,
-              start: startTime,
-              end: endTime,
-              roleId: role.id,
-              status: "planned",
-            });
-          else
-            unfilled.push({
-              date: day,
-              roleId: role.id,
-              start: startTime,
-              end: endTime,
-            });
-        }
-      }
-    }
-    const next = { status: "draft", shifts, notes: {}, unfilled, history: [] };
-    s.schedules[m] = next;
-    s.history.push({
-      at: new Date().toISOString(),
-      action: "generate",
-      month: m,
-      unfilled: unfilled.length,
-    });
-    return next;
   }
   function parseCSV(text) {
     const rows = [];
@@ -439,7 +364,6 @@ const H = (() => {
     validation,
     cost,
     countAt,
-    generate,
     parseCSV,
     inspectSales,
     salesStats,

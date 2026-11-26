@@ -1,27 +1,58 @@
-// Generate a self-contained Worker entrypoint with same-origin assets.
-import {readFileSync,writeFileSync,mkdirSync} from "node:fs";
-import {gzipSync} from "node:zlib";
-const root=new URL("../",import.meta.url);
-const read=name=>readFileSync(new URL(name,root));
-const types={"index.html":"text/html; charset=utf-8","style.css":"text/css","app.js":"text/javascript","engine.js":"text/javascript","sync.js":"text/javascript","solver/worker.mjs":"text/javascript","solver/cpsat.wasm":"application/wasm"};
-const assets=Object.fromEntries(Object.entries(types).map(([name,mime])=>[name,[mime,name.endsWith(".wasm")?gzipSync(read(name)).toString("base64"):read(name).toString("utf8")]]));
-const code=read("backend/monthly.mjs").toString()+"\n"+read("backend/workspace.mjs").toString().replace('import {validMonthly} from "./monthly.mjs";','')+"\nconst assets="+JSON.stringify(assets)+";\n"+`
+// Serve the exported Next.js frontend and both revisioned snapshot APIs on one origin.
+import { readFileSync, readdirSync, mkdirSync, writeFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
+const root = new URL("../", import.meta.url),
+  out = new URL("frontend/out/", root);
+const types = {
+  html: "text/html; charset=utf-8",
+  js: "text/javascript",
+  mjs: "text/javascript",
+  txt: "text/plain",
+  css: "text/css",
+  wasm: "application/wasm",
+  json: "application/json",
+  svg: "image/svg+xml",
+  woff2: "font/woff2",
+  png: "image/png",
+};
+const assets = {};
+function collect(dir, prefix = "") {
+  for (const item of readdirSync(dir, { withFileTypes: true })) {
+    const path = prefix + item.name,
+      url = new URL(item.name + (item.isDirectory() ? "/" : ""), dir);
+    if (item.isDirectory()) {
+      collect(url, path + "/");
+      continue;
+    }
+    const mime =
+      types[item.name.split(".").pop()] || "application/octet-stream";
+    assets[path] = [mime, gzipSync(readFileSync(url)).toString("base64")];
+  }
+}
+collect(out);
+const source = (name) => readFileSync(new URL("backend/" + name, root), "utf8");
+const code =
+  source("monthly.mjs") +
+  "\n" +
+  source("workspace.mjs").replace(/^import .*monthly\.mjs["'];?\s*/m, "") +
+  "\nconst assets=" +
+  JSON.stringify(assets) +
+  ";\n" +
+  `
 export default {async fetch(request,env){
  const url=new URL(request.url);
  if(["/api/workspace","/api/workspace-v2"].includes(url.pathname)){
    try{return await workspace(request,env.DB)}catch{return Response.json({error:"storage"},{status:503,headers:{"Cache-Control":"no-store"}})}
  }
- const path=url.pathname.slice(1)||"index.html";
- if(!["GET","HEAD"].includes(request.method)||!Object.hasOwn(assets,path))return new Response(null,{status:404});
- const [mime,content]=assets[path];
- const headers={"Content-Type":mime,"X-Content-Type-Options":"nosniff","Referrer-Policy":"same-origin","Cache-Control":"no-cache"};
+ if(!["GET","HEAD"].includes(request.method))return new Response(null,{status:405});
+ let path=url.pathname.slice(1);
+ if(!path||path.endsWith("/"))path+="index.html";
+ if(!Object.hasOwn(assets,path))return new Response(null,{status:404});
+ const [mime,packed]=assets[path],headers={"Content-Type":mime,"X-Content-Type-Options":"nosniff","Referrer-Policy":"same-origin","Cache-Control":path.startsWith("_next/static/")?"public, max-age=31536000, immutable":"no-cache"};
  if(request.method==="HEAD")return new Response(null,{headers});
- if(path.endsWith(".wasm")){
-  const bytes=Uint8Array.from(atob(content),v=>v.charCodeAt(0));
-  return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip")),{headers});
- }
- return new Response(content,{headers});
+ const bytes=Uint8Array.from(atob(packed),v=>v.charCodeAt(0));
+ return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip")),{headers});
 }};
 `;
-mkdirSync(new URL("dist/server/",root),{recursive:true});
-writeFileSync(new URL("dist/server/index.js",root),code);
+mkdirSync(new URL("dist/server/", root), { recursive: true });
+writeFileSync(new URL("dist/server/index.js", root), code);

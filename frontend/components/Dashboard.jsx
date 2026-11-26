@@ -150,7 +150,7 @@ export default function Dashboard({
       s.shifts.length + "개 근무 기준",
       "schedule",
     ],
-    ["배치 검토", gaps.length + "구간", "업무별 최소 인원 기준", "schedule"],
+    ["배치 검토", gaps.length + "구간", "업무별 필요 인원 기준", "schedule"],
     ["미처리 결원", open.length + "건", "대체 배치 대기", "absence"],
   ];
   return (
@@ -200,7 +200,7 @@ export default function Dashboard({
         <Panel title="근무표 편성">
           <p>
             {gaps.length
-              ? "최소 인원에 미달한 " + gaps.length + "개 구간을 확인하세요."
+              ? "필요 인원에 미달한 " + gaps.length + "개 구간을 확인하세요."
               : s.shifts.length
                 ? "근무 일정과 직원별 배치를 확인하세요."
                 : "직원과 업무별 최소 인원을 설정하고 초안을 생성하세요."}

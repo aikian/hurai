@@ -5,6 +5,8 @@ import {
   LinearExpr,
 } from "cpsat-js/portable";
 
+import { solveMonth } from "./monthly.js";
+
 function sum(expressions) {
   return expressions.reduce(
     (total, expr) => total.plus(expr),
@@ -12,7 +14,19 @@ function sum(expressions) {
   );
 }
 
-self.onmessage = async ({ data: { staff, demand, priority } }) => {
+self.onmessage = async ({ data }) => {
+  if (data.kind === "month") {
+    try {
+      const preview = await solveMonth(data.state, data.month, (week, total) =>
+        self.postMessage({ week, total }),
+      );
+      self.postMessage({ preview });
+    } catch (error) {
+      self.postMessage({ message: error.message || "계산 오류" });
+    }
+    return;
+  }
+  const { staff, demand, priority } = data;
   try {
     const solver = await CpSolver.create({
       locateFile: () => new URL("cpsat.wasm", import.meta.url).href,

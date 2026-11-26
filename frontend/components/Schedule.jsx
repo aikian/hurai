@@ -252,7 +252,7 @@ export default function Schedule({
         )}
       </Panel>
       {gaps.length > 0 && (
-        <Panel title={"최소 인원 미달 · " + gaps.length + "구간"}>
+        <Panel title={"필요 인원 미달 · " + gaps.length + "구간"}>
           <div className="gap-list">
             {gaps.map((g) => (
               <button
@@ -270,7 +270,7 @@ export default function Schedule({
       {checks && (
         <Dialog title="근무표 확정 검토" close={() => setChecks(null)}>
           <p>
-            {month} · 근무 {schedule.shifts.length}건 · 최소 인원 미달{" "}
+            {month} · 근무 {schedule.shifts.length}건 · 필요 인원 미달{" "}
             {gaps.length}구간 · 근무 조건 위반 {checks.length}건
           </p>
           {checks.length > 0 ? (

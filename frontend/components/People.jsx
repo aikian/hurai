@@ -240,6 +240,7 @@ export function StoreForm({ state, update }) {
       s.store.interval = +f.get("interval");
       s.store.roles.forEach((r) => {
         r.min = +f.get("min-" + r.id);
+        r.salesPerHour = +f.get("sales-" + r.id);
         r.name = f.get("role-" + r.id).trim();
         if (!r.name) throw Error("업무 이름을 입력하세요.");
       });
@@ -276,7 +277,11 @@ export function StoreForm({ state, update }) {
         </Field>
         <h3>영업일과 운영 시간</h3>
         <Availability days={state.store.hours} hours />
-        <h3>업무별 최소 인원</h3>
+        <h3>업무별 배치 기준</h3>
+        <p>
+          직원 1명이 한 시간에 담당할 수 있는 매장 매출액을 입력하세요. 비워
+          두면 최소 인원을 적용합니다.
+        </p>
         {state.store.roles.map((r) => (
           <div className="field-grid" key={r.id}>
             <Field label="업무">
@@ -296,6 +301,17 @@ export function StoreForm({ state, update }) {
                 min="0"
                 max="20"
                 defaultValue={r.min}
+              />
+            </Field>
+            <Field label={r.name + " 1명당 시간 매출 기준 (원)"}>
+              <input
+                className="input"
+                name={"sales-" + r.id}
+                type="number"
+                min="1"
+                max="100000000"
+                placeholder="선택 입력"
+                defaultValue={r.salesPerHour || ""}
               />
             </Field>
           </div>
